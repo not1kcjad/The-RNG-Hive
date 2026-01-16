@@ -1,0 +1,371 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>OSRS Bingo Board</title>
+  <style>
+    :root{
+      /* ---- YOU WILL TWEAK THESE 3 ---- */
+      --hexSize: 71;   /* radius of hex in px */
+      --offsetX: 872;  /* center X of the TOP hex (image pixels) */
+      --offsetY: 63.24;   /* center Y of the TOP hex (image pixels) */
+	  
+	  /* spacing between hexes (VERY IMPORTANT) */
+	  --gapX: 10;       /* horizontal gap between hexes */
+	  --gapY: -4.38;       /* vertical gap between rows */
+
+      /* visuals */
+      --stroke: rgba(0,0,0,.55);
+      --fill: rgba(255,255,255,.0);
+      --doneFill: rgba(0, 200, 80, .28);
+	  --doneStroke: rgba(0, 200, 80, .95);
+      --text: #fff;
+    }
+
+    body{
+      margin:0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background:#111;
+      color:#eee;
+      display:flex;
+      justify-content:center;
+      padding:18px;
+    }
+
+    .wrap{
+      width:min(1200px, 98vw);
+    }
+
+    .toolbar{
+      display:flex;
+      gap:10px;
+      flex-wrap:wrap;
+      align-items:center;
+      margin-bottom:10px;
+    }
+
+    button{
+      border:0;
+      padding:10px 12px;
+      border-radius:10px;
+      cursor:pointer;
+      background:#2a2a2a;
+      color:#eee;
+    }
+    button:hover{ background:#3a3a3a; }
+	.total{
+  padding:10px 12px;
+  border-radius:10px;
+  background:#1f1f1f;
+  border:1px solid rgba(255,255,255,.12);
+  font-weight:800;
+}
+
+/* Row/value colouring (applies to NOT-completed hexes) */
+.hex.p10  { stroke: rgba(80, 190, 255, .95); }
+.hex.p20  { stroke: rgba(90, 255, 200, .95); }
+.hex.p30  { stroke: rgba(120, 255, 120, .95); }
+.hex.p40  { stroke: rgba(255, 230, 120, .95); }
+.hex.p50  { stroke: rgba(255, 190, 120, .95); }
+.hex.p60  { stroke: rgba(255, 140, 120, .95); }
+.hex.p70  { stroke: rgba(255, 120, 200, .95); }
+.hex.p80  { stroke: rgba(190, 140, 255, .95); }
+.hex.p90  { stroke: rgba(140, 170, 255, .95); }
+.hex.p100 { stroke: rgba(255, 255, 255, .95); }
+
+/* Completed stays green (overrides row colour) */
+.hex.done{
+  fill: var(--doneFill);
+  stroke: var(--doneStroke);
+}
+
+
+    .hint{
+      opacity:.85;
+      font-size:14px;
+      line-height:1.35;
+    }
+
+    .board{
+      position:relative;
+      width:100%;
+      border-radius:16px;
+      overflow:hidden;
+      box-shadow: 0 10px 40px rgba(0,0,0,.45);
+    }
+
+    img{
+      width:100%;
+      height:auto;
+      display:block;
+      user-select:none;
+      -webkit-user-drag:none;
+      pointer-events:none;
+    }
+
+    /* SVG sits on top */
+    svg{
+      position:absolute;
+      inset:0;
+      width:100%;
+      height:100%;
+    }
+
+    .hex{
+      fill: var(--fill);
+      stroke: var(--stroke);
+      stroke-width: 3;
+      cursor:pointer;
+    }
+
+    .hex.done{
+      fill: var(--doneFill);
+	  stroke: var(--doneStroke);
+    }
+
+    .label{
+      font-weight:800;
+      font-size: 28px;
+      fill: var(--text);
+      text-anchor: middle;
+      dominant-baseline: middle;
+      pointer-events:none;
+      text-shadow: 0 2px 6px rgba(0,0,0,.8);
+    }
+
+    .debug .hex{
+      fill: rgba(0, 255, 170, .12);
+      stroke: rgba(0, 255, 170, .65);
+    }
+    .debug .hex.done{
+      fill: rgba(255, 80, 80, .25);
+      stroke: rgba(255, 80, 80, .85);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="toolbar">
+      <button id="toggleDebug">Toggle outline mode</button>
+	  <button id="calibrate">Calibrate (2 clicks)</button>
+      <button id="reset">Reset board</button>
+	  <div id="total" class="total">Total: 0</div>
+      <div class="hint">
+        If the hexes don’t line up perfectly, tweak <b>--hexSize</b>, <b>--offsetX</b>, <b>--offsetY</b> near the top of the file.
+        <br/>Outline mode helps you line them up.
+      </div>
+    </div>
+
+    <div class="board" id="board">
+      <img id="img" src="board.png" alt="OSRS Bingo Board" />
+      <svg id="overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ---- CONFIG (matches your rules) ----
+  const ROWS = 10;                // 1 at top ... 10 at bottom
+  const pointsForRow = (rowFromTop) => (rowFromTop + 1) * 10; // top=10? wait: we want bottom=10, top=100
+  // We'll compute based on row-from-bottom instead to match your scoring:
+  const pointsForRowFromBottom = (rowFromBottom) => (rowFromBottom + 1) * 10; // bottom=10 ... top=100
+
+  const STORAGE_KEY = "osrs-bingo-hex-state-v1";
+
+  const boardEl = document.getElementById("board");
+  const img = document.getElementById("img");
+  const svg = document.getElementById("overlay");
+  const totalEl = document.getElementById("total");
+
+  const btnDebug = document.getElementById("toggleDebug");
+  const btnReset = document.getElementById("reset");
+  const btnCal = document.getElementById("calibrate");
+
+
+  let state = loadState(); // { "r-c": true/false }
+
+  btnDebug.addEventListener("click", () => boardEl.classList.toggle("debug"));
+  btnReset.addEventListener("click", () => {
+    if (!confirm("Reset all hexes?")) return;
+    state = {};
+    saveState(state);
+    buildOverlay();
+  });
+  let calStep = 0;
+let pTop = null;
+
+btnCal.addEventListener("click", () => {
+  calStep = 1;
+  pTop = null;
+  boardEl.classList.add("debug");
+  alert(
+    "Calibration:\n" +
+    "1) Click the CENTER of the TOP hex.\n" +
+    "2) Click the CENTER of the LEFT hex on the 2nd row.\n\n" +
+    "Then I'll auto-set hexSize/offsetX/offsetY/gapX/gapY."
+  );
+});
+
+// handle the two calibration clicks on the SVG overlay
+svg.addEventListener("click", (e) => {
+  if (!calStep) return;
+
+  // Convert click position into the SVG's viewBox coordinates
+  const pt = svg.createSVGPoint();
+  pt.x = e.clientX;
+  pt.y = e.clientY;
+  const svgP = pt.matrixTransform(svg.getScreenCTM().inverse());
+
+  if (calStep === 1) {
+    pTop = { x: svgP.x, y: svgP.y };
+    calStep = 2;
+    return;
+  }
+
+  const pLeftRow2 = { x: svgP.x, y: svgP.y };
+
+  const dx = pLeftRow2.x - pTop.x;
+  const dy = pLeftRow2.y - pTop.y;
+
+  const horizStep = Math.abs(dx) * 2;
+  const vertStep  = Math.abs(dy);
+
+  const hexFromH = horizStep / Math.sqrt(3);
+  const hexFromV = vertStep / 1.5;
+  const hexSize  = (hexFromH + hexFromV) / 2;
+
+  const gapX = horizStep - Math.sqrt(3) * hexSize;
+  const gapY = vertStep  - 1.5 * hexSize;
+
+  // Apply values live
+  document.documentElement.style.setProperty("--hexSize", hexSize.toFixed(2));
+  document.documentElement.style.setProperty("--offsetX", pTop.x.toFixed(2));
+  document.documentElement.style.setProperty("--offsetY", pTop.y.toFixed(2));
+  document.documentElement.style.setProperty("--gapX", gapX.toFixed(2));
+  document.documentElement.style.setProperty("--gapY", gapY.toFixed(2));
+
+  calStep = 0;
+
+  buildOverlay();
+
+  alert(
+    "Done! Copy these into :root in index.html:\n\n" +
+    `--hexSize: ${hexSize.toFixed(2)};\n` +
+    `--offsetX: ${pTop.x.toFixed(2)};\n` +
+    `--offsetY: ${pTop.y.toFixed(2)};\n` +
+    `--gapX: ${gapX.toFixed(2)};\n` +
+    `--gapY: ${gapY.toFixed(2)};\n`
+  );
+});
+
+
+  function loadState(){
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); }
+    catch { return {}; }
+  }
+  function saveState(s){
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+  }
+
+  function getCSSNumber(varName){
+    const v = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+    return Number(v);
+  }
+
+  // Create hex polygon points (pointy-top hex)
+  function hexPoints(cx, cy, size){
+    // pointy-top: angles start at -30 degrees
+    const pts = [];
+    for (let i=0;i<6;i++){
+      const angle = (Math.PI / 180) * (60*i - 30);
+      const x = cx + size * Math.cos(angle);
+      const y = cy + size * Math.sin(angle);
+      pts.push(`${x.toFixed(2)},${y.toFixed(2)}`);
+    }
+    return pts.join(" ");
+  }
+
+  function buildOverlay(){
+    // Make SVG coordinate system match the image's natural pixel size
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.innerHTML = "";
+	let totalPoints = 0;
+
+    const hexSize = getCSSNumber("--hexSize");
+    const offsetX = getCSSNumber("--offsetX");
+    const offsetY = getCSSNumber("--offsetY");
+
+    // Hex grid spacing for pointy-top hexes
+    const gapX = getCSSNumber("--gapX");
+    const gapY = getCSSNumber("--gapY");
+
+	const horizStep = Math.sqrt(3) * hexSize + gapX; // distance between centers horizontally
+	const vertStep  = 1.5 * hexSize + gapY;          // distance between centers vertically
+
+    // Rows: top row has 1 hex, next has 2 ... bottom has 10
+    // We'll place using rowFromTop = 0..9, count = rowFromTop+1
+    for (let rowFromTop = 0; rowFromTop < ROWS; rowFromTop++){
+      const count = rowFromTop + 1;
+
+      const cy = offsetY + rowFromTop * vertStep;
+
+      // Center the row around offsetX (top hex center)
+      const rowWidth = (count - 1) * horizStep;
+      const startX = offsetX - rowWidth / 2;
+
+      for (let col = 0; col < count; col++){
+        const cx = startX + col * horizStep;
+
+        const key = `${rowFromTop}-${col}`;
+        const done = !!state[key];
+
+        // scoring: bottom row = 10, next up = 20 ... top = 100
+        const rowFromBottom = (ROWS - 1) - rowFromTop;
+        const pts = pointsForRowFromBottom(rowFromBottom);
+
+        // polygon
+        const poly = document.createElementNS("http://www.w3.org/2000/svg", "polygon");
+        poly.setAttribute("points", hexPoints(cx, cy, hexSize));
+        poly.classList.add("hex");
+		poly.classList.add(`p${pts}`);     // <-- adds p10/p20/... for row colours
+		if (done) {
+			poly.classList.add("done");
+			totalPoints += pts;             // <-- adds points to the running total
+		}
+
+
+        poly.addEventListener("click", () => {
+          state[key] = !state[key];
+          saveState(state);
+          buildOverlay();
+        });
+
+        svg.appendChild(poly);
+
+        // label (only show points when done)
+        if (done){
+          const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          text.setAttribute("x", cx);
+          text.setAttribute("y", cy);
+          text.classList.add("label");
+          text.textContent = String(pts);
+          svg.appendChild(text);
+        }
+      }
+	    if (totalEl) totalEl.textContent = `Total: ${totalPoints}`;
+
+    }
+  }
+
+
+  // Wait for the image to load so naturalWidth/Height are available
+  if (img.complete) buildOverlay();
+  else img.addEventListener("load", buildOverlay);
+
+})();
+</script>
+</body>
+</html>
